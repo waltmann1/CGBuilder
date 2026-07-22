@@ -10,22 +10,28 @@ from mpl_toolkits.mplot3d import Axes3D
 import math as m
 import MDAnalysis as mda
 from MDAnalysis.analysis import distances
+import time
 #from scipy.stats import skew
 #from scipy.stats import kurtosis
 
 class Analysis(object):
 
-    def __init__(self, data_file, traj_file, n_dimers=600, ca_length=134, no_ip6 = False, no_rnp=False, format=None):
+    def __init__(self, data_file, traj_file, n_dimers=600, ca_length=134, no_ip6 = False, no_rnp=False, format=None, use_bottom=False, 
+                 cher_rnp=False, cher_rnp_tet=False):
 
         if format is None:
             self.u = mda.Universe(data_file, traj_file)
         else:
             self.u = mda.Universe(data_file, traj_file, format=format)
         #self.u = mda.Universe(data_file)
+        save = cp.deepcopy(n_dimers)
         n_dimers=0
         for ind, atom in enumerate(self.u.atoms):
             if atom.type =="139" and n_dimers == 0:
                 n_dimers = int(ind/(ca_length*2))
+
+        if n_dimers == 1:
+            n_dimers=save
 
 
         self.CAs = [[i * ca_length + j for j in range(ca_length)] for i in range(n_dimers * 2)]
@@ -42,6 +48,8 @@ class Analysis(object):
         self.colors.append("red")
         self.names.append("RNC")
 
+        self.use_bottom = use_bottom
+
         protein = self.u.atoms
         self.box = self.u.dimensions
         self.ip6_indices = [ind for ind, atom in enumerate(self.u.atoms) if atom.type=="140"]
@@ -55,6 +63,28 @@ class Analysis(object):
             self.memb = [ind for ind, atom in enumerate(self.u.atoms) if atom.type=="146"]
         else:
             self.memb = [ind for ind, atom in enumerate(self.u.atoms) if atom.type=="144"]
+            
+        if cher_rnp:
+            self.rnc_indices = [ind for ind, atom in enumerate(self.u.atoms) if
+                                float(atom.type) > 140 and float(atom.type) < 268]
+            self.signal_indices = [ind for ind, atom in enumerate(self.u.atoms) if atom.type == "267"]
+            self.integrase = [ind for ind, atom in enumerate(self.u.atoms) if float(atom.type) > 140 and 
+                              float(atom.type) < 266]
+            self.integrase_top = [ind for ind, atom in enumerate(self.u.atoms) if atom.type == "262" or 
+                                  atom.type == "263" or atom.type == "265"]
+            self.integrase_bottom = []
+            self.memb = [ind for ind, atom in enumerate(self.u.atoms) if atom.type == "268"]
+        if cher_rnp_tet:
+            self.rnc_indices = [ind for ind, atom in enumerate(self.u.atoms) if
+                                float(atom.type) > 140 and float(atom.type) < 218]
+            self.signal_indices = [ind for ind, atom in enumerate(self.u.atoms) if atom.type == "142"]
+            self.integrase = [ind for ind, atom in enumerate(self.u.atoms) if float(atom.type) > 142 and
+                              float(atom.type) < 218]
+            self.integrase_top = [ind for ind, atom in enumerate(self.u.atoms) if atom.type == "214" or
+                                  atom.type == "215" or atom.type == "217"]
+            self.integrase_bottom = [ind for ind, atom in enumerate(self.u.atoms) if atom.type=="211" or
+                                     atom.type=="151" or atom.type=="170" or atom.type=="150" or atom.type=="162"]
+            self.memb = [ind for ind, atom in enumerate(self.u.atoms) if atom.type == "218"]
 
         if no_ip6:
             self.ip6_indices = []
@@ -81,7 +111,7 @@ class Analysis(object):
         self.graphs = []
         self.graph_frames = []
         self.traj_file = traj_file
-
+        self.ca_length = ca_length
 
     def get_ca_positions(self, frame_number, ca_index):
 
@@ -193,7 +223,7 @@ class Analysis(object):
         return ads_cycle, un_cycle
 
 
-    def largest_subgraph(self, graph, min=12, ads_color=None, one=False):
+    def largest_subgraph(self, graph, min=2, ads_color=None, one=False):
 
         groups = list(nx.connected_components(graph))
 
@@ -215,6 +245,79 @@ class Analysis(object):
         sub = new_graph.subgraph(keeps)
 
         return sub
+
+    def get_neighbor_distogram(self, frame, index1, index2):
+
+        index1 -= 1
+        index2 -= 1
+
+        g = self.get_graph_by_frame_number(frame)
+
+        sub = self.largest_subgraph(g)
+
+        hexes = self.get_all_hexamers(frame)
+
+        hexes = [list(hexa) for hexa in hexes]
+        flat_hexes = [ca for hexa in hexes for ca in hexa]
+
+
+        non_hexes = [thing for thing in sub.nodes if thing not in flat_hexes]
+        non_hex_sub = sub.subgraph(non_hexes)
+
+        hex_dists = []
+        non_hex_dists = self.get_neighbor_distances_in_graph(non_hex_sub, frame, index1, index2)
+        for hex in hexes:
+            hex_sub = sub.subgraph(hex)
+            dists = self.get_neighbor_distances_in_graph(hex_sub, frame, index1, index2)
+            hex_dists.extend(dists)
+
+
+        return hex_dists, non_hex_dists
+
+
+    def get_neighbor_distances_in_graph(self, graph, frame, index1, index2):
+
+        cut=15
+        adj_matrix = nx.to_numpy_array(graph)
+        #self.network_grapher(sub)
+        keepers = list(graph.nodes)
+        print(adj_matrix)
+        print(keepers)
+        print(adj_matrix.shape)
+        print(len(keepers))
+
+        frame = self.u.trajectory[frame]
+        keepers = [self.CAs[thing] for thing in keepers]
+
+
+        positions_1 = np.array([frame.positions[ca[index1]] for ca in keepers])
+        positions_2 = np.array([frame.positions[ca[index2]] for ca in keepers])
+
+        dis = distances.distance_array(positions_1, positions_2, box=self.box)
+
+        dl = len(dis[0])
+        print("len of keepers", dl)
+
+        node_list = list(graph.nodes)
+
+        for i, ca in enumerate(node_list):
+            print(ca)
+            if ca % 2 ==1:
+                if ca -1 in node_list:
+                    dis[i][node_list.index(ca-1)] = 199
+            else:
+                if ca+1 in node_list:
+                    dis[i][node_list.index(ca+1)] = 199
+
+        result = []
+        for ind, row in enumerate(dis):
+            row = row[adj_matrix[ind]==1]
+            row = np.min(row)
+            if row< cut:
+                result.append(row)
+        return result
+
+
 
     def color_nodes(self, graph, nodes, color="red"):
 
@@ -275,13 +378,14 @@ class Analysis(object):
                     graph.add_edge(len(self.CAs) + i, j)
 
 
-    def add_polymer_connections(self, frame_number, graph, cut=15, integrase_cut=36, top_cut=31):
+    def add_polymer_connections(self, frame_number, graph, cut=15, integrase_cut=36, top_cut=31, bottom_cut=90):
 
 
         poly_number = graph.number_of_nodes()
         graph.add_node(poly_number, name="RNP", color="red")
 
         frame = self.u.trajectory[frame_number]
+        lower_cut=0
 
         #pos_positions = np.array([frame.positions[ca[133]] for ca in self.CAs])
         pos_positions = np.array([frame.positions[ca[114]] for ca in self.CAs])
@@ -294,10 +398,18 @@ class Analysis(object):
             cut = integrase_cut
         else:
             rnc_positions = np.array([frame.positions[ind] for ind in self.rnc_indices])
+
+        if self.use_bottom:
+            rnc_positions = np.array([frame.positions[ind] for ind in self.integrase_bottom])
+            cut = bottom_cut
+            lower_cut =60
         all_distances = distances.distance_array(pos_positions, rnc_positions, box=self.box)
 
         for i, index in enumerate(pos_positions):
-                if np.any(all_distances[i] < cut):
+                uc = all_distances[i] < cut
+                lc = all_distances[i] > lower_cut
+                cond = uc & lc
+                if np.any(cond):
                     graph.add_edge(i, poly_number)
 
         #if len(self.integrase) > 0:
@@ -322,7 +434,7 @@ class Analysis(object):
             if len(group) > min:
                 nodes.append(group)
                 for thing in group:
-                    for i in range(134*thing, 134*(thing+1) + 1, 33):
+                    for i in range(self.ca_length*thing, self.ca_length*(thing+1), int(np.ceil(self.ca_length/20-1))):
                         string += str(i) + " "
         string = "index " + string
         f = open(self.abs_path("clusters.txt"), "w")
@@ -347,7 +459,7 @@ class Analysis(object):
         for ind, group in enumerate(groups):
             if len(group) > min:
                 for thing in group:
-                    for i in range(134*thing, 134*(thing+1) + 1, 33):
+                    for i in range(self.ca_length*thing, self.ca_length*(thing+1), int(np.ceil(self.ca_length/20-1))):
                         string += str(i) + " "
         string = "index " + string
         f = open(self.abs_path("ads_clusters.txt"), "w")
@@ -370,7 +482,7 @@ class Analysis(object):
                     options = [101, 30, 32, 131, 132]
                     for thing in group:
                         # for i in options:
-                        for i in range(134 * thing, 134 * (thing + 1) + 1, 33):
+                        for i in range(self.ca_length*thing, self.ca_length*(thing+1), int(np.ceil(self.ca_length/20-1))):
                             string += str(i) + " "
 
         string = "index " + string
@@ -400,7 +512,7 @@ class Analysis(object):
                     options = [101, 30, 32, 131, 132]
                     for thing in group:
                         #for i in options:
-                        for i in range(134 * thing, 134 * (thing + 1) + 1, 33):
+                        for i in range(self.ca_length*thing, self.ca_length*(thing+1), int(np.ceil(self.ca_length/20-1))):
                             string += str(i) + " "
             elif len(group) == 7:
                 neighbors = [len(list(new_graph.neighbors(thing))) for thing in group]
@@ -416,7 +528,7 @@ class Analysis(object):
                     options = [101, 30, 32, 131, 132]
                     for thing in group:
                         # for i in options:
-                        for i in range(134 * thing, 134 * (thing + 1) + 1, 33):
+                        for i in range(self.ca_length*thing, self.ca_length*(thing+1), int(np.ceil(self.ca_length/20-1))):
                             string += str(i) + " "
 
         string = "index " + string
@@ -492,17 +604,17 @@ class Analysis(object):
                 if np.sum(neighbors) == 10 or not strong:
                     nodes.append(group)
                     for thing in group:
-                        for i in range(134 * thing, 134 * (thing + 1) + 1, 33):
+                        for i in range(self.ca_length*thing, self.ca_length*(thing+1), int(np.ceil(self.ca_length/20-1))):
                             string += str(i) + " "
         string = "index " + string
         f = open(self.abs_path("pents.txt"), "w")
         f.write(string)
         return nodes
 
-    def get_all_adsorbed(self, frame_number,cut=15):
+    def get_all_adsorbed(self, frame_number,cut=15, integrase_cut=36, top_cut=31):
 
         new_graph = cp.deepcopy(self.base_graph)
-        self.add_polymer_connections(frame_number, new_graph, cut=cut)
+        self.add_polymer_connections(frame_number, new_graph, cut=cut, integrase_cut=integrase_cut, top_cut=top_cut)
 
         groups = list(nx.connected_components(new_graph))
         string = ""
@@ -514,7 +626,7 @@ class Analysis(object):
                 group = group[:-1]
                 nodes.append(group)
                 for thing in group:
-                    for i in range(134 * thing, 134 * (thing + 1) + 1, 33):
+                    for i in range(self.ca_length*thing, self.ca_length*(thing+1), int(np.ceil(self.ca_length/20-1))):
                         string += str(i) + " "
         string = "index " + string
         f = open(self.abs_path("all_adsorbed.txt"), "w")
@@ -536,11 +648,12 @@ class Analysis(object):
 
 
     def write_spherical_xyz(self, frame_number, name="out.xyz", add_rnc=True, add_adsorbed=True, add_clustered=True,
-                            add_ip6=True, cont=True, cont_ca=True, strong_pent=True, memb=False):
+                            add_ip6=True, cont=True, cont_ca=True, strong_pent=True, memb=False, integrase_cut=36,
+                            top_cut=31):
 
         frame = self.u.trajectory[frame_number]
         if add_adsorbed:
-            on = self.get_all_adsorbed(frame_number)
+            on = self.get_all_adsorbed(frame_number, integrase_cut=integrase_cut, top_cut=top_cut)
             if len(on) > 0:
                 on = on[0]
         else:
@@ -569,19 +682,19 @@ class Analysis(object):
         indexes_on = []
         indexes_clustered = []
         for thing in hexes:
-            for i in range(134 * thing, 134 * (thing + 1) + 1, 33):
+            for i in range(self.ca_length*thing, self.ca_length*(thing+1), int(np.ceil(self.ca_length/20-1))):
                 indexes_hexes.append(i)
         for thing in pents:
-            for i in range(134 * thing, 134 * (thing + 1) + 1, 33):
+            for i in range(self.ca_length*thing, self.ca_length*(thing+1), int(np.ceil(self.ca_length/20-1))):
                 indexes_pents.append(i)
         if add_adsorbed:
             for thing in on:
                 #if thing not in hexes and thing not in pents:
-                for i in list(range(134 * thing, 134 * (thing + 1) + 1, 33)):
+                for i in list(range(self.ca_length*thing, self.ca_length*(thing+1), int(np.ceil(self.ca_length/20-1)))):
                     indexes_on.append(i)
         if add_clustered:
             for thing in clustered:
-                for i in range(134*thing, 134 * (thing + 1), 33):
+                for i in range(self.ca_length*thing, self.ca_length*(thing+1), int(np.ceil(self.ca_length/20-1))):
                     indexes_clustered.append(i)
 
         hex_positions = np.array([frame.positions[thing] for thing in indexes_hexes])
@@ -888,15 +1001,89 @@ class Analysis(object):
             with mda.Writer("clean_" + self.traj_file) as W:
                 W.write(self.u.atoms)
 
+
+class BUAnalysis(Analysis):
+    
+    def __init__(self, data_file, traj_file, format=None, contact_file=None):
+        super(BUAnalysis, self).__init__(data_file, traj_file,ca_length=231, n_dimers=600, no_rnp=True, no_ip6=True, format=format)
+        
+        if contact_file is not None:
+            self.contacts = self.read_contacts(contact_file)
+        else:
+            self.contacts = None
+    """
+    def add_thirty_edges(self, frame_number, graph, cut=14):
+        
+        frame = self.u.trajectory[frame_number]
+
+        if self.contacts is None:
+            contacts = [[20,42], [59, 173], [35,60], [39,58],[68,211], [63, 166], [140,212] ]
+        else:
+            contacts = self.contacts
+            
+        contacts = [np.subtract(c,1) for c in contacts]
+        
+        positions = [[np.array([frame.positions[ca[c[0]]] for ca in self.CAs]), 
+                      np.array([frame.positions[ca[c[1]]] for ca in self.CAs])] for c in contacts ]
+        distances_pairs = [distances.distance_array(p[0], p[1], box=self.box) for p in positions]
+
+        for i in range(len(self.CAs)):
+            for j in range(len(self.CAs)):
+                found = np.sum([int(distances_pairs[p][i][j] < cut) for p in range(len(distances_pairs))])
+                #if i != j and (distances_pairs[i][j] < cut):
+                if found and i != j:
+                    graph.add_edge(i, j)
+"""
+    def add_thirty_edges(self, frame_number, graph, cut=14):
+
+        frame = self.u.trajectory[frame_number]
+
+        if self.contacts is None:
+            contacts = [[20, 42], [59, 173], [35, 60], [39, 58], [68, 211], [63, 166], [140, 212]]
+        else:
+            contacts = self.contacts
+
+        contacts = [np.subtract(c, 1) for c in contacts]
+
+        #a = time.time()
+        positions = [[np.array([frame.positions[ca[c[0]]] for ca in self.CAs]),
+                      np.array([frame.positions[ca[c[1]]] for ca in self.CAs])] for c in contacts]
+        #b = time.time()
+
+        distances_pairs = [distances.distance_array(p[0], p[1], box=self.box) for p in positions]
+        #c = time.time()
+
+        for i, p in enumerate(distances_pairs):
+            rows, cols = np.where(p < cut)
+            graph.add_edges_from(list(zip(rows, cols)))
+            #d = time.time()
+
+
+    def add_polymer_connections(self, frame_number, graph, cut=15, integrase_cut=36, top_cut=31):
+
+        return
+    
+    def read_contacts(self, filename):
+        
+        pairs = []
+        with open(filename, 'r') as f:
+            data = f.readlines()
+            for line in data:
+                s = line.split()
+                if len(s) > 3:
+                    if s[0] == "pair_coeff":
+                        pairs.append([int(s[1]), int(s[2])])
+        return pairs
+
 class ReadOut(object):
 
-    def __init__(self, frames, path="out"):
+    def __init__(self, frames, path="out", beads_per_ca=5):
 
         self.path=path
         self.letters = ["H", "P", "O", "C", "B", "R", "I", "S", "N", "M", "Nb", "Nt"]
         self.frame_numbers = frames
         self.frames = [self.read_frame(frame_number) for frame_number in frames]
-        self.beads_per_ca = 5
+        self.beads_per_ca = beads_per_ca
 
     def read_frame(self, frame_number):
 
@@ -1005,6 +1192,16 @@ class ReadOut(object):
                     in
                     list(range(int(len(all_pent_pos) / (5 * self.beads_per_ca))))]
         points = hex_pos + pent_pos
+        
+        #all_pos_pent = [np.average(all_pent_pos[self.beads_per_ca * i: self.beads_per_ca * (i + 1)], axis=0) for i
+        #            in
+        #            list(range(int(len(all_pent_pos) / (self.beads_per_ca))))]
+
+        #all_pos_hex = [np.average(all_hex_pos[self.beads_per_ca * i: self.beads_per_ca * (i + 1)], axis=0) for i
+        #            in
+        #            list(range(int(len(all_hex_pos) / (self.beads_per_ca))))]
+
+        #points = all_pos_hex + all_pos_pent
 
         center = np.average(points, axis=0)
         distances = np.linalg.norm(np.subtract(points, center), axis=1)
@@ -1106,7 +1303,7 @@ class ReadOut(object):
             v = np.add(v, vectors[i])
         return 1 - (np.linalg.norm(v) /len(vectors))
 
-    def integrase_cv(self, frame):
+    def integrase_cv(self, frame, whole=False):
 
         total = 0
         in_pos = self.frames[self.frame_numbers.index(frame)][self.letters.index("N")]
@@ -1127,16 +1324,111 @@ class ReadOut(object):
             #print(all_distances[i])
             #print(np.argwhere(all_distances[i] < cut_off))
             smaller = np.argwhere(all_distances[i] < cut_off)
-            cv = self.circular_variance(np.subtract([rnp_pos[s[0]] for s in smaller], in_pos[i]))
-            cvs.append(cv)
+            if len(smaller) > 0:
+                vectors = np.subtract([rnp_pos[s[0]] for s in smaller], in_pos[i])
+                cv = self.circular_variance(vectors)
+                cvs.append(cv)
         return cvs
 
-    def graph_circular_variance(self, frame):
+    def calc_integrase_clusters(self, frame, cut=60, cher=False, cher_contacts=False):
+
+        in_pos = self.frames[self.frame_numbers.index(frame)][self.letters.index("N")]
+        if cher_contacts:
+            in_pos = self.frames[self.frame_numbers.index(frame)][self.letters.index("Nb")]
+        nper = 4
+        tops =2
+        if cher:
+            nper =90
+            cut =20
+            tops =12
+        if cher_contacts:
+            nper = 5
+        in_pos = [in_pos[i * nper : (i+1)*nper] for i in range(int(len(in_pos)/nper))]
+        in_connections = []
+
+        for i in range(len(in_pos)):
+            for j in range(i+1, len(in_pos)):
+                if self.look_for_connection(in_pos[i], in_pos[j], cut):
+                    #print(i, j)
+                    in_connections.append([i,j])
+            
+        #interacters = self.calc_interacting_integrase(frame, return_list=True)
+        graph = nx.Graph()
+        cvs = self.integrase_cv(frame)
+        for i in range(len(in_pos)):
+            graph.add_node(i)
+        for i, j in in_connections:
+            #print(i,j)
+            graph.add_edge(i,j)
+        for i in range(len(in_pos)):
+             if not np.any( np.array(cvs[tops * i: tops * (i+1)]) < .6):
+             #if (not cvs[2*i] < .6) and (not cvs[2*i+1] < .6):
+             #if (not interacters[2*i]) and (not interacters[2*i+1]):
+                #d = 1
+                graph.remove_node(i)
+
+        groups = [ list(thing) for thing in list(nx.connected_components(graph))]
+        ave_clust_size = np.sum([len(thing)*len(thing) for thing in groups])/graph.number_of_nodes()
+
+        # print(groups)
+        print(ave_clust_size, graph.number_of_nodes())
+        return groups
+        #ave_clust_size = np.sum([len(thing)*len(thing) for thing in groups])/graph.number_of_nodes()
+
+        #print(groups)
+        #print(ave_clust_size)
+        #print(graph.number_of_nodes())
+        #quit()
+
+    def integrase_cluster_shape(self, frame, cher=False, cher_contacts=False, cut=60):
+
+        groups = self.calc_integrase_clusters(frame, cher=cher, cher_contacts=cher_contacts, cut=cut)
+        big_ones = [g for g in groups if len(g) > 4]
+        in_pos = self.frames[self.frame_numbers.index(frame)][self.letters.index("Nb")]
+        if cher:
+            nper=5
+            in_pos = [ np.average( in_pos[i*nper : (i+1)*nper ], axis=0) for i in range(int(len(in_pos) / nper))]
+        big_positions = []
+        for cluster in big_ones:
+            big_positions.append([in_pos[ind] for ind in cluster])
+
+        try:
+            test = big_positions[0]
+        except IndexError:
+            print("No big clusters")
+            return 0,0,0
+
+        test = np.subtract(test, np.average(test, axis=0))
+
+        cov = np.cov(test, rowvar=False)
+        evals, evecs = np.linalg.eigh(cov)
+        print(len(big_positions[0]))
+        print(evals)
+        print(evecs)
+        linearity = (evals[2] - evals[1]) / evals[2]
+        planarity =(evals[1] - evals[0]) / evals[2]
+        sphericity = (evals[0]) / evals[2]
+        print(linearity)
+        print(planarity)
+        print(sphericity)
+
+        return linearity, planarity, sphericity
+
+        
+    def look_for_connection(self, in_1, in_2, cut=60):
+
+         all_distances = distances.distance_array(np.array(in_1), np.array(in_2))
+
+         here = np.any(all_distances.flatten() < cut)
+
+         return here
+        
+    def graph_circular_variance(self, frame, whole=False):
 
         fig = plt.figure()
         ax1 = fig.add_subplot(111)
 
-        cvs = self.integrase_cv(frame)
+        cvs = self.integrase_cv(frame, whole=whole)
         #print(dists)
         bin_width = .1
         n_bins = int(1 / bin_width)
@@ -1199,10 +1491,10 @@ class ReadOut(object):
         return np.sqrt(dists / len(rnc_pos))
 
 
-    def calc_interacting_integrase(self, frame):
+    def calc_interacting_integrase(self, frame, return_list=False, cut=50):
 
         total = 0
-        cut = 50
+        cut = cut
         in_pos = self.frames[self.frame_numbers.index(frame)][self.letters.index("N")]
         in_pos = [in_pos[i * 4] for i in range(len(in_pos)) if i * 4 < len(in_pos)]
         if len(self.frames[self.frame_numbers.index(frame)][self.letters.index("Nt")]) > 0:
@@ -1218,16 +1510,56 @@ class ReadOut(object):
 
         in_on_dist = mda
 
+        lizt = [False for _ in range(len(in_pos))]
+
         for ind, pos in enumerate(in_pos):
             if np.any(all_distances[ind] < cut):
                 total += 1
+                lizt[ind] = True
+        if return_list:
+            return lizt
 
         return total, len(in_pos)
 
 
 
+    def calc_interacting_integrase_whole(self, frame,  cher=False, cut=50):
 
-    def calc_surface_integrase(self, frame):
+        tops = 2
+        if cher:
+            cut = 20
+            tops =12
+
+        interacting = self.calc_interacting_integrase(frame, return_list=True, cut=cut)
+
+        answers = []
+        tops = 2
+        if cher:
+            tops = 12
+
+        for i in range(int(len(interacting)/tops)):
+            answers.append(np.any(np.array(interacting[tops * i: tops * (i + 1)])))
+
+        return np.sum(answers), len(answers)
+
+    def calc_surface_integrase_cv(self, frame,  cher=False):
+
+        answers = []
+        cvs = self.integrase_cv(frame)
+        tops = 2
+        if cher:
+            tops = 12
+
+        for i in range(int(len(cvs)/tops)):
+            answers.append(np.any(np.array(cvs[tops * i: tops * (i + 1)]) < .6))
+
+        return np.sum(answers), len(answers)
+
+
+    def calc_surface_integrase(self, frame, cher=False, cv=False):
+
+        if cv:
+            return self.calc_surface_integrase_cv(frame, cher=cher)
 
         total = 0
         in_pos = self.frames[self.frame_numbers.index(frame)][self.letters.index("N")]
@@ -1345,7 +1677,7 @@ class ReadOut(object):
 
         ax1.plot(time, hexamers, label="Hexamers")
         ax1.plot(time, pentamers, label="Pentamers")
-        ax1.set_ylim(0, 160)
+        #ax1.set_ylim(0, 160)
         ax1.set_xlabel("Time ($10^6$ CG Timesteps)")
         ax1.set_ylabel("Units")
         plt.legend()
@@ -1359,12 +1691,12 @@ class ReadOut(object):
 
         print("time to 50 hexamers:", 10 * (index + 1))
 
-    def graph_surface_integrase(self):
+    def graph_surface_integrase(self, cv=True, cher=False):
 
         fig = plt.figure()
         ax1 = fig.add_subplot(111)
 
-        hexamers = [self.calc_surface_integrase(frame)[0] for frame in self.frame_numbers]
+        hexamers = [self.calc_surface_integrase(frame, cv=cv, cher=cher)[0] for frame in self.frame_numbers]
         time = np.multiply(self.frame_numbers, 10)
 
         ax1.plot(time, hexamers, label="Surface Integrase")
@@ -1374,12 +1706,17 @@ class ReadOut(object):
         plt.savefig("sin.png", bbox_inches="tight")
         plt.show()
 
-    def graph_interacting_integrase(self):
+    def graph_interacting_integrase(self, cut=50, whole=False, cher=False):
 
         fig = plt.figure()
         ax1 = fig.add_subplot(111)
 
-        hexamers = [self.calc_interacting_integrase(frame)[0] for frame in self.frame_numbers]
+        if whole:
+            hexamers = [self.calc_interacting_integrase_whole(frame, cher=cher)[0] for frame in self.frame_numbers]
+        else:
+            hexamers = [self.calc_interacting_integrase(frame, cut=cut)[0] for frame in self.frame_numbers]
+
+
         time = np.multiply(self.frame_numbers, 10)
 
         ax1.plot(time, hexamers, label="Interacting Integrase")

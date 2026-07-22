@@ -200,8 +200,10 @@ class CGMolyComplex(object):
         self.master_positions= np.zeros((natoms, 3))
         counter = 0
         for ind, moly in enumerate(self.molys):
-            for _ in range(self.numbers[ind]):
+            for i in range(self.numbers[ind]):
+                print(ind, i, counter)
                 for pos in moly.positions:
+                    print(len(moly.positions))
                     self.master_positions[counter] = pos
                     counter += 1
 
@@ -282,7 +284,7 @@ class CGMolyComplex(object):
             f.write("Angles\n\n")
             f.write(self.angles_string())
 
-    def write_lammpstrj(self, name=None):
+    def write_lammpstrj(self, name=None, timestep=0):
 
         if name is None:
             name = self.name + ".data"
@@ -293,14 +295,14 @@ class CGMolyComplex(object):
 
         with open(name, "w") as f:
             f.write("ITEM: TIMESTEP\n")
-            f.write("0\n")
+            f.write(str(timestep) + "\n")
             f.write("ITEM: NUMBER OF ATOMS\n")
             natoms = np.sum([len(moly.site_indexes) * self.numbers[ind] for ind, moly in enumerate(self.molys)])
             f.write(str(natoms) + "\n")
             f.write("ITEM: BOX BOUNDS pp pp pp\n")
-            f.write("0 " + str(self.box[0]) + "\n")
-            f.write("0 " + str(self.box[1]) + "\n")
-            f.write("0 " + str(self.box[2]) + "\n")
+            f.write("0.000000e+00 " + f"{self.box[0]:.6e}" + "\n")
+            f.write("0.000000e+00 " + f"{self.box[1]:.6e}" + "\n")
+            f.write("0.000000e+00 " + f"{self.box[2]:.6e}"+ "\n")
             f.write("ITEM: ATOMS id type xs ys zs\n")
             f.write(self.atoms_lammps_string())
 
@@ -323,7 +325,7 @@ class CGMolyComplex(object):
                     counter += 1
                 mol_tag += 1
             atoms_offset += moly.n_atom_types()
-        sring += "\n"
+        #sring += "\n"
         return sring
 
 
@@ -381,7 +383,8 @@ class CGMolyComplex(object):
             for x in range(self.numbers[ind]):
                 for i in range(len(moly.site_indexes)):
                     #print(ind, moly, x, i, counter, mol_tag)
-                    #print(moly.atom_types[i][0], self.master_positions[counter])
+                    #print(moly.atom_types[i][0])
+                    #print(self.master_positions[counter])
                     sring += (str(counter + 1) + " " + str(mol_tag) + " " + str(atoms_offset + moly.atom_types[i][0]) + " 0 " + str(self.master_positions[counter][0]) + " " +
                               str(self.master_positions[counter][1]) + " " + str(self.master_positions[counter][2]) + "\n")
                     counter += 1
@@ -463,6 +466,11 @@ class CGMolyComplex(object):
 
     def set_moly_positions(self, positions, molyindex1, molyindex2):
         start, end = self.get_start_end(molyindex1, molyindex2)
+        #print(start, end, "start - end", end - start)
+        #print(self.master_positions[start])
+        #print("master", self.master_positions.shape)
+        #print("master[start:end]", self.master_positions[start:end].shape)
+        #print("positions", positions.shape)
         self.master_positions[start:end] = positions
 
     def get_moly_positions(self, molyindex1, molyindex2):
@@ -506,7 +514,7 @@ class CGMolyComplex(object):
 
         self.box=box
 
-    def make_random_lattice(self, spacing=100, insert_polymer=False, size=0, center_poly=True):
+    def make_random_lattice(self, spacing=100, insert_polymer=False, size=0, center_poly=True, moly_to_center=None):
 
         self.reset_master_positions()
         for ind, moly in enumerate(self.molys):

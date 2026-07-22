@@ -61,4 +61,29 @@ class CAGrimer(CGMolyAbs):
 
         return np.concatenate((a, b), axis=0)
 
+    def turn_off(self):
+        mass =10
+        self.atom_types[130] = [135, mass]
+        self.atom_types[131] = [136, mass]
+        self.atom_types[132] = [137, mass]
+        self.atom_types[133] = [138, mass]
+
+        self.atom_types[264] = [135, mass]
+        self.atom_types[265] = [136, mass]
+        self.atom_types[266] = [137, mass]
+        self.atom_types[267] = [138, mass]
+
+    def turn_on(self):
+        mass = 10
+        self.atom_types[130] = [131, mass]
+        self.atom_types[131] = [132, mass]
+        self.atom_types[132] = [133, mass]
+        self.atom_types[133] = [134, mass]
+
+        self.atom_types[264] = [131, mass]
+        self.atom_types[265] = [132, mass]
+        self.atom_types[266] = [133, mass]
+        self.atom_types[267] = [134, mass]
+
+
 

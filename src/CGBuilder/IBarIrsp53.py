@@ -12,9 +12,7 @@ class IBarIrsp53(CGMolyAbs):
     def __init__(self):
         super(IBarIrsp53, self).__init__()
         n_beads = 120
-        connection1 = 1
-        connection2 = 120
-        self.connection_indices = [connection1, connection2]
+
 
         mass = [550 for _ in range(n_beads)]
         self.site_indexes = [[] for _ in range(n_beads)]

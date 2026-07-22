@@ -149,6 +149,128 @@ class CGMolyAbs(object):
             bond_types[i][2] = float(line[3])
         self.bonds = bond_matrix
         self.bond_types = bond_types
+        
+    def get_ucg_atoms_from_file(self, filename):
+        
+        involved = []
+        pairs = []
+        with open(filename, 'r') as f:
+            data = f.readlines()
+            for line in data:
+                s = line.split()
+                if len(s) > 3:
+                    if s[0] == "pair_coeff":
+                        involved.append(int(s[1]))
+                        involved.append(int(s[2]))
+                        pairs.append([int(s[1]), int(s[2])])
+        involved = list(set(involved))
+        involved.sort()
+        return involved, pairs
+
+    def write_ucg_contacts_file(self, pairs,involved, filename="ucg_contacts.txt"):
+
+        ucg_pairs = []
+        n_atoms = self.n_atom_types() - len(involved)
+        for pair in pairs:
+            first = pair[0] 
+            if first in involved:
+                first = n_atoms + 1 + involved.index(first)
+            second = pair[1]
+            if second in involved:
+                second = n_atoms + 1 + involved.index(second)
+            ucg_pairs.append([first, second])
+        n_interfaces = len(ucg_pairs) + len(pairs)
+        with open(filename, 'w') as f:
+            f.write(f'numInterfaces {n_interfaces}  # the number of potential contacts between mols\n')
+            f.write('nAtomsPerInterface 1  # = numInterfaces * nnAtomsPerInterface\n')
+            for pair in pairs:
+                f.write(f'{pair[0]}  {pair[1]}\n')
+            for pair in ucg_pairs:
+                f.write(f'{pair[0]}  {pair[1]}\n')
+
+    def write_ucg_rates_file(self, involved, active_fraction=0.10, filename="ucg_rates.txt"):
+
+        n_atoms = self.n_atom_types() - len(involved)
+        start_string = ""
+        for thing in involved:
+            start_string += str(thing)
+            start_string += " "
+        start_string += "# list of atom types in active state \n"
+        fin_string = "# corresponding list of atom types in inactive state\n"
+        count = 1
+        for thing in involved:
+            fin_string += str(n_atoms+ count)
+            fin_string += " "
+            count += 1
+        fin_string += "\n"
+        with open(filename, 'w') as f:
+            f.write(f'{active_fraction}  # fraction of non-clustered mols to make "active"\n')
+            f.write(f'{len(involved)}  # number of sites that switch between active and inactive\n')
+            f.write(start_string)
+            f.write(fin_string)
+    def write_ucg_off_file(self, filename, involved):
+
+        new_data = []
+        new_name = filename.split('.')[0] + "_off.ff"
+        n_atoms = self.n_atom_types() - len(involved)
+        with open(filename, 'r') as f:
+            data = f.readlines()
+            for line in data:
+                s = line.split()
+                if len(line) > 3:
+                    if s[0] == "pair_coeff":
+                        if int(s[1]) in involved:
+                            num = involved.index(int(s[1])) + 1 + n_atoms
+                            s[1] = str(num)
+                        if int(s[2]) in involved:
+                            num = involved.index(int(s[2])) + 1 + n_atoms
+                            s[2] = str(num)
+                        s[4] = str(0)
+                        strin = ''
+                        for thing in s:
+                            strin += thing
+                            strin += " "
+                        new_data.append(strin + "\n")
+                    else:
+                        new_data.append(line)
+                else:
+                    new_data.append(line)
+                    
+        with open(new_name, 'w') as new:
+            for line in new_data:
+                new.write(line)
+
+    def write_exclusion_file(self, filename, involved):
+
+        new_data = []
+        new_name = filename.split('.')[0] + "_ucg.ff"
+        n_atoms = self.n_atom_types() - len(involved)
+        with open(filename, 'r') as f:
+            data = f.readlines()
+            for line in data:
+                s = line.split()
+                if len(line) > 3:
+                    if s[0] == "pair_coeff":
+                        if int(s[1]) in involved:
+                            num = involved.index(int(s[1])) + 1 + n_atoms
+                            s[1] = str(num)
+                        if int(s[2]) in involved:
+                            num = involved.index(int(s[2])) + 1 + n_atoms
+                            s[2] = str(num)
+                        s[4] = str(0)
+                        strin = ''
+                        for thing in s:
+                            strin += thing
+                            strin += " "
+                        new_data.append(strin + "\n")
+                    else:
+                        new_data.append(line)
+                else:
+                    new_data.append(line)
+
+        with open(new_name, 'w') as new:
+            for line in new_data:
+                new.write(line)
 
     def shift(self, vector):
 
